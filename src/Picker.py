@@ -461,11 +461,32 @@ class Picker(Gtk.ApplicationWindow):
         return False
 
     def handle_search_entry_activate(self, entry: Gtk.Entry):
-        pass
-        # if self.query:
-        #     if self.list_model.get_n_items():
-        #         item: EmojiItem = self.list_model.get_item(0)
-        #         self.copy_and_quit(item.get_item().get_child())
+        # Enter in the search box copies the first result, so narrowing a search
+        # down to what you want is "type, Enter" instead of "type, Down, Enter".
+        #
+        # An empty box means the grid is showing recents/all rather than a set of
+        # results, so Enter there should do nothing. The search text is read off
+        # the entry because `query` is a local in refresh_emoji_list, never an
+        # attribute.
+        if not self.search_entry.get_text().strip() or not self.list_model.get_n_items():
+            return
+
+        # The EmojiButton widgets belong to the grid, not to the list model, so
+        # take the same route the Down key does: move focus into the grid, which
+        # lands on the first result, and act on whatever it focused.
+        self.grid_view.grab_focus()
+
+        focused_widget = self.get_focus()
+        if not isinstance(focused_widget, EmojiButton):
+            return
+
+        # Always pass the button along, even when a multi-select buffer is open:
+        # copy_and_quit appends its emoji to self.selection. The Return handler
+        # for a focused button omits it, but only because mouse multi-select has
+        # already put that button in the buffer via the click that focused it.
+        # Nothing has added this one, so omitting it here would silently drop
+        # the emoji the user just searched for and pressed Enter on.
+        self.copy_and_quit(focused_widget)
 
     def handle_search_entry_keypress(self,  q, w, e, r):
         if w == Gdk.KEY_Escape:
