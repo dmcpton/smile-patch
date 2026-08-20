@@ -471,21 +471,18 @@ class Picker(Gtk.ApplicationWindow):
         if not self.search_entry.get_text().strip() or not self.list_model.get_n_items():
             return
 
-        # The EmojiButton widgets belong to the grid, not to the list model, so
-        # take the same route the Down key does: move focus into the grid, which
-        # lands on the first result, and act on whatever it focused.
-        self.grid_view.grab_focus()
+        # Read the first result out of the model rather than moving focus into
+        # the grid to go looking for its widget. The emoji is data, and using
+        # focus to discover it would mean mutating UI state to perform a query.
+        item: EmojiItem = self.list_model.get_item(0)
+        variant = self.resolve_emoji_variant(item.emoji, item.skintone) or item.emoji
 
-        focused_widget = self.get_focus()
-        if not isinstance(focused_widget, EmojiButton):
-            return
-
-        # Mirror the Return handler for a focused button, so a multi-select
-        # buffer built up with Shift+Enter is still honoured here.
-        if self.settings.get_boolean('mouse-multi-select') and self.selection:
-            self.copy_and_quit()
-        else:
-            self.copy_and_quit(focused_widget)
+        # Always pass the emoji along, even when a multi-select buffer is open:
+        # copy_emoji_and_quit appends it to self.selection. The Return handler
+        # for a focused button deliberately omits it, but only because mouse
+        # multi-select adds a button to the buffer as it is clicked - nothing
+        # has added this one.
+        self.copy_emoji_and_quit(variant['emoji'], variant['hexcode'])
 
     def handle_search_entry_keypress(self,  q, w, e, r):
         if w == Gdk.KEY_Escape:
@@ -573,7 +570,7 @@ class Picker(Gtk.ApplicationWindow):
         self.selected_buttons.append(button)
         self.selection.append(button.get_label())
         self.update_selection_content(self.selection)
-        increment_emoji_usage_counter(button)
+        increment_emoji_usage_counter(button.hexcode)
 
     def deselect_last_selected_emoji(self):
         if not self.selection:
@@ -597,12 +594,16 @@ class Picker(Gtk.ApplicationWindow):
         self.refresh_emoji_list()
 
     def copy_and_quit(self, button: Optional[EmojiButton] = None):
-        text = ''
         if button:
-            text = button.get_label()
-            increment_emoji_usage_counter(button)
+            self.copy_emoji_and_quit(button.get_label(), button.hexcode)
+        else:
+            self.copy_emoji_and_quit()
 
-        copied_text = ''.join([*self.selection, text])
+    def copy_emoji_and_quit(self, emoji: str = '', hexcode: Optional[str] = None):
+        if hexcode:
+            increment_emoji_usage_counter(hexcode)
+
+        copied_text = ''.join([*self.selection, emoji])
         if os.getenv('XDG_SESSION_TYPE') == 'wayland':
             subprocess.run(['wl-copy', copied_text])
         else:
@@ -627,21 +628,31 @@ class Picker(Gtk.ApplicationWindow):
         self.search_entry.grab_focus()
         self.refresh_emoji_list()
 
+    @staticmethod
+    def resolve_emoji_variant(emoji_data: dict, modifier_settings: str) -> Optional[dict]:
+        """The emoji dict to use for a skintone modifier, or None for no change.
+
+        None means "leave the button as it is": either this emoji has no
+        skintones at all, or the modifier names a tone it does not define.
+        """
+        if 'skintones' not in emoji_data:
+            return None
+
+        if not len(modifier_settings):
+            return emoji_data
+
+        for tone in emoji_data['skintones']:
+            if f'-{modifier_settings}' in tone['hexcode']:
+                return tone
+
+        return None
+
     def update_emoji_button_skintone(self, emoji_button, modifier_settings):
-        if 'skintones' in emoji_button.emoji_data:
-            update_data = None
+        update_data = self.resolve_emoji_variant(emoji_button.emoji_data, modifier_settings)
 
-            if len(modifier_settings):
-                for tone in emoji_button.emoji_data['skintones']:
-                    if f'-{modifier_settings}' in tone['hexcode']:
-                        update_data = tone
-                        break
-            else:
-                update_data = emoji_button.emoji_data
-
-            if update_data:
-                emoji_button.hexcode = update_data['hexcode']
-                emoji_button.set_label(update_data['emoji'])
+        if update_data:
+            emoji_button.hexcode = update_data['hexcode']
+            emoji_button.set_label(update_data['emoji'])
 
     def refresh_emoji_items(self):
         self.emoji_items = []

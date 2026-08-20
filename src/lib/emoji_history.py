@@ -1,11 +1,9 @@
 from time import time
 from .user_config import read_json_config, save_json_config
-from ..components.EmojiButton import EmojiButton
 
-def increment_emoji_usage_counter(button: EmojiButton):
+def increment_emoji_usage_counter(emoji_hexcode: str):
     max_history_size = 30
-    
-    emoji_hexcode = button.hexcode
+
     history = read_json_config('usage_history')
 
     if not emoji_hexcode in history:
